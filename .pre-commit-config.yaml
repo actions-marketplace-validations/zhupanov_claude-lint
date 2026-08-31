@@ -3,7 +3,9 @@
 # /relevant-checks uses: pre-commit run --files <changed-files> (scoped)
 # Developers use: pre-commit install (opt-in git hook)
 
-exclude: ^(\.venv/|node_modules/)
+# Conformance repositories intentionally contain malformed inputs. Their
+# manifests, harness, and documentation remain subject to every applicable hook.
+exclude: ^(\.venv/|node_modules/|larch-logs/|tests/fixtures/conformance/repositories/)
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -45,10 +47,10 @@ repos:
         entry: cargo fmt -- --check
         language: system
         pass_filenames: false
-        files: '\.(rs)$|^Cargo\.(toml|lock)$|^rust-toolchain'
+        files: '\.(rs)$|(^|/)(Cargo\.(toml|lock)|rust-toolchain(\.toml)?|\.cargo/config(\.toml)?)$'
       - id: cargo-clippy
-        name: Rust clippy lint
-        entry: cargo clippy --all-targets -- -D warnings
+        name: Rust changed-target Clippy lint
+        entry: bash scripts/rust-check.sh
         language: system
-        pass_filenames: false
-        files: '\.(rs)$|^Cargo\.(toml|lock)$|^rust-toolchain'
+        pass_filenames: true
+        files: '\.(rs)$|(^|/)(Cargo\.(toml|lock)|rust-toolchain(\.toml)?|\.cargo/config(\.toml)?)$'

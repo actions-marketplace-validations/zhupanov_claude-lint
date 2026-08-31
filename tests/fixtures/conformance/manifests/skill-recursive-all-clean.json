@@ -1,0 +1,15 @@
+{
+  "class": "clean",
+  "repository": "skill-recursive-all-clean",
+  "covers": ["plugin-mode", "all", "json", "skill-recursive"],
+  "invocation": {
+    "mode": "plugin",
+    "arguments": ["--format", "json", "--all", "--only", "S030,S048", "."]
+  },
+  "expected_exit_code": 0,
+  "expected_status": "clean",
+  "expected_active_platforms": ["claude", "codex"],
+  "expected_suppressed": 0,
+  "expected_diagnostics": [],
+  "allowed_additional_diagnostics": []
+}

@@ -1,11 +1,6 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - "v*"
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
@@ -15,17 +10,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  auto-tag:
-    if: github.event_name == 'push' && github.ref_type != 'tag'
+  validate-version:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      should-release: ${{ steps.tag.outputs.created }}
-      version: ${{ steps.tag.outputs.version }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@v5
 
       - name: Read and validate versions
         id: version
@@ -50,28 +41,8 @@ jobs:
 
           echo "version=$PKG_VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Check and create tag
-        id: tag
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          if git tag -l "v${VERSION}" | grep -q .; then
-            echo "Tag v${VERSION} already exists, skipping"
-            echo "created=false" >> "$GITHUB_OUTPUT"
-          else
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git tag "v${VERSION}"
-            git push origin "v${VERSION}"
-            echo "created=true" >> "$GITHUB_OUTPUT"
-          fi
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-
   build:
-    needs: [auto-tag]
-    if: >-
-      github.ref_type == 'tag' ||
-      needs.auto-tag.outputs.should-release == 'true' ||
-      github.event_name == 'workflow_dispatch'
+    needs: validate-version
     strategy:
       fail-fast: false
       matrix:
@@ -90,7 +61,7 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -111,106 +82,74 @@ jobs:
       - name: Determine version
         id: version
         run: |
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-          elif [ -n "${{ needs.auto-tag.outputs.version }}" ]; then
-            VERSION="${{ needs.auto-tag.outputs.version }}"
-          else
-            VERSION=$(jq -r '.version' package.json)
-            if [ -z "$VERSION" ] || [ "$VERSION" = "null" ]; then
-              echo "::error::Could not read version from package.json"
-              exit 1
-            fi
-          fi
+          VERSION="${{ needs.validate-version.outputs.version }}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Package
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           TARGET="${{ matrix.target }}"
-          ARCHIVE="claude-lint-v${VERSION}-${TARGET}.tar.gz"
+          ARCHIVE="agent-lint-v${VERSION}-${TARGET}.tar.gz"
 
-          cp "target/${TARGET}/release/claude-lint" .
-          tar -czf "${ARCHIVE}" claude-lint
+          cp "target/${TARGET}/release/agent-lint" .
+          tar -czf "${ARCHIVE}" agent-lint
           echo "ARCHIVE=${ARCHIVE}" >> "$GITHUB_ENV"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
-          name: claude-lint-${{ matrix.target }}
+          name: agent-lint-${{ matrix.target }}
           path: ${{ env.ARCHIVE }}
 
   release:
-    needs: [build, auto-tag]
+    needs: [build, validate-version]
     runs-on: ubuntu-latest
-    if: >-
-      github.ref_type == 'tag' ||
-      needs.auto-tag.outputs.should-release == 'true' ||
-      github.event_name == 'workflow_dispatch'
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: artifacts
 
       - name: Determine version
         id: version
         run: |
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-          elif [ -n "${{ needs.auto-tag.outputs.version }}" ]; then
-            VERSION="${{ needs.auto-tag.outputs.version }}"
-          else
-            VERSION=$(jq -r '.version' package.json)
-            if [ -z "$VERSION" ] || [ "$VERSION" = "null" ]; then
-              echo "::error::Could not read version from package.json"
-              exit 1
-            fi
-          fi
+          VERSION="${{ needs.validate-version.outputs.version }}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Generate checksums
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          CHECKSUMS="claude-lint-v${VERSION}-checksums.txt"
+          CHECKSUMS="agent-lint-v${VERSION}-checksums.txt"
 
           cd artifacts
           find . -mindepth 2 -name '*.tar.gz' -exec mv {} . \;
-          sha256sum claude-lint-*.tar.gz > "${CHECKSUMS}"
+          sha256sum agent-lint-*.tar.gz > "${CHECKSUMS}"
           echo "CHECKSUMS=${CHECKSUMS}" >> "$GITHUB_ENV"
 
       - name: Create GitHub Release
-        id: create_release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           cd artifacts
-          if gh release view "v${VERSION}" --repo "${{ github.repository }}" > /dev/null 2>&1; then
+          if RELEASE_OUTPUT=$(gh release create "v${VERSION}" \
+            --repo "${{ github.repository }}" \
+            --title "v${VERSION}" \
+            --target "${GITHUB_SHA}" \
+            --generate-notes \
+            agent-lint-*.tar.gz \
+            "agent-lint-v${VERSION}-checksums.txt" 2>&1); then
+            printf '%s\n' "$RELEASE_OUTPUT"
+          elif [[ "$RELEASE_OUTPUT" == *"a release with the same tag name already exists"* ]]; then
+            printf '%s\n' "$RELEASE_OUTPUT"
             echo "Release v${VERSION} already exists, skipping creation."
-            echo "created=false" >> "$GITHUB_OUTPUT"
           else
-            gh release create "v${VERSION}" \
-              --repo "${{ github.repository }}" \
-              --title "v${VERSION}" \
-              --generate-notes \
-              claude-lint-*.tar.gz \
-              "claude-lint-v${VERSION}-checksums.txt"
-            echo "created=true" >> "$GITHUB_OUTPUT"
+            printf '%s\n' "$RELEASE_OUTPUT" >&2
+            exit 1
           fi
-
-      - name: Update major version tag
-        if: steps.create_release.outputs.created == 'true'
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          MAJOR=$(echo "$VERSION" | cut -d. -f1)
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -fa "v${MAJOR}" "v${VERSION}" -m "Update v${MAJOR} to v${VERSION}"
-          git push origin "v${MAJOR}" --force

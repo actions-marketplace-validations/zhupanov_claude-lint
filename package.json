@@ -1,6 +1,6 @@
 {
-  "name": "claude-lint",
-  "version": "1.0.13",
+  "name": "agent-lint",
+  "version": "4.0.3",
   "private": true,
   "description": "Configuration linter for Claude Code"
 }

@@ -1,4 +1,4 @@
-name: "Claude Lint"
+name: "Agent Lint"
 description: "Run Claude Code configuration linter"
 branding:
   icon: check-circle
@@ -6,7 +6,7 @@ branding:
 
 inputs:
   version:
-    description: "Version of claude-lint to use (e.g., '1.0.0'). Defaults to latest release."
+    description: "Version of agent-lint to use (e.g., '1.0.0'). Defaults to latest release."
     required: false
     default: ""
   path:
@@ -17,11 +17,19 @@ inputs:
     description: "GitHub token for resolving the latest release version. Optional — falls back to github.token automatically."
     required: false
     default: ""
+  pedantic:
+    description: "Enable pedantic mode: promote warn-listed rules to errors (except length-cap rules). Mutually exclusive with 'all'."
+    required: false
+    default: "false"
+  all:
+    description: "Enable all mode: every rule fires as an error, ignoring config overrides. Mutually exclusive with 'pedantic'."
+    required: false
+    default: "false"
 
 runs:
   using: "composite"
   steps:
-    - name: Install claude-lint
+    - name: Install agent-lint
       shell: bash
       env:
         VERSION: ${{ inputs.version }}
@@ -29,6 +37,11 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github-token || github.token }}
       run: bash "${{ github.action_path }}/scripts/install.sh"
 
-    - name: Run claude-lint
+    - name: Run agent-lint
       shell: bash
-      run: claude-lint "${{ inputs.path }}"
+      run: |
+        args=()
+        if [ "${{ inputs.pedantic }}" = "true" ]; then args+=(--pedantic); fi
+        if [ "${{ inputs.all }}" = "true" ]; then args+=(--all); fi
+        args+=("${{ inputs.path }}")
+        agent-lint "${args[@]}"
